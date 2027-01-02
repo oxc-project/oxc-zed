@@ -3,7 +3,7 @@ use log::debug;
 use std::path::{Path, PathBuf};
 use zed_extension_api::serde_json::Value;
 use zed_extension_api::settings::LspSettings;
-use zed_extension_api::{Command, EnvVars, LanguageServerId, Result, Worktree, node_binary_path};
+use zed_extension_api::{Command, EnvVars, LanguageServerId, Result, Worktree};
 
 pub struct ZedOxlintLsp {}
 
@@ -30,26 +30,11 @@ impl ZedLspSupport for ZedOxlintLsp {
         let settings = LspSettings::for_worktree(language_server_id.as_ref(), worktree)?;
         debug!("Oxlint language_server_command LspSettings: {settings:?}");
 
-        let mut args = self.get_server_args(worktree)?;
-        let mut command = node_binary_path()?;
-        let mut env = EnvVars::default();
-        if let Some(binary) = settings.binary {
-            if (binary.path.is_some() && binary.arguments.is_none())
-                || (binary.path.is_none() && binary.arguments.is_some())
-            {
-                return Err(
-                    "When supplying binary.arguments, binary.path must be supplied (or vice-versa).".to_string(),
-                );
-            }
-
-            if let Some(arguments) = binary.arguments {
-                args = arguments;
-            }
-            if let Some(path) = binary.path {
-                command = path;
-            }
-            env = normalize_env(binary.env, worktree)?;
-        }
+        let (path, arguments, env) = settings
+            .binary
+            .map_or((None, None, None), |binary| (binary.path, binary.arguments, binary.env));
+        let (command, args) = self.get_server_command(worktree, path, arguments)?;
+        let env = normalize_env(env, worktree)?;
 
         Ok(Command { command, args, env })
     }

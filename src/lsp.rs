@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use zed_extension_api::serde_json::{Value, from_str};
 use zed_extension_api::{
     Command, LanguageServerId, LanguageServerInstallationStatus, Result, Worktree,
-    npm_install_package, npm_package_installed_version, npm_package_latest_version,
-    set_language_server_installation_status,
+    node_binary_path, npm_install_package, npm_package_installed_version,
+    npm_package_latest_version, set_language_server_installation_status,
 };
 
 pub const OXLINT_SERVER_ID: &str = "oxlint";
@@ -51,15 +51,50 @@ pub trait ZedLspSupport: Send + Sync {
         Ok(from.join("node_modules").join(package_dir).join("bin").join(exe_name))
     }
 
-    fn get_server_args(&self, worktree: &Worktree) -> Result<Vec<String>> {
+    /// Returns the command and its arguments. `binary.path` and `binary.arguments` from the settings
+    /// win over the detected ones.
+    fn get_server_command(
+        &self,
+        worktree: &Worktree,
+        binary_path: Option<String>,
+        binary_arguments: Option<Vec<String>>,
+    ) -> Result<(String, Vec<String>)> {
+        match (binary_path, binary_arguments) {
+            (Some(path), Some(arguments)) => Ok((path, arguments)),
+            (None, None) => self.get_default_server_command(worktree),
+            _ => Err(
+                "When supplying binary.arguments, binary.path must be supplied (or vice-versa)."
+                    .to_string(),
+            ),
+        }
+    }
+
+    fn get_default_server_command(&self, worktree: &Worktree) -> Result<(String, Vec<String>)> {
         if let Some((path, vite_plus)) = self.get_workspace_exe_path(worktree)? {
+            if is_yarn_pnp(worktree) {
+                debug!("Found Yarn PnP in worktree, using `yarn exec`");
+                // Zed resolves a bare command name against the extension's directory, not `PATH`.
+                let yarn = worktree.which("yarn").ok_or(
+                    "This project uses Yarn Plug'n'Play, but `yarn` was not found in PATH.",
+                )?;
+                let mut args = vec!["exec".to_string()];
+                if vite_plus {
+                    args.push("vp".to_string());
+                    args.push(self.get_vite_plus_subcommand().to_string());
+                } else {
+                    args.push(self.get_package_name());
+                }
+                args.push("--lsp".to_string());
+                return Ok((yarn, args));
+            }
+
             debug!("Found exe installation in worktree at path {path:?}");
             let mut args = vec![path.to_string_lossy().to_string()];
             if vite_plus {
                 args.push(self.get_vite_plus_subcommand().to_string());
             }
             args.push("--lsp".to_string());
-            return Ok(args);
+            return Ok((node_binary_path()?, args));
         }
 
         let package_name = self.get_package_name();
@@ -69,7 +104,7 @@ pub trait ZedLspSupport: Send + Sync {
             package_name.as_str(),
         )?;
         debug!("Using exe installation from extension at path {path:?}");
-        Ok(vec![path.to_string_lossy().to_string(), "--lsp".to_string()])
+        Ok((node_binary_path()?, vec![path.to_string_lossy().to_string(), "--lsp".to_string()]))
     }
 
     fn get_package_name(&self) -> String;
@@ -130,6 +165,30 @@ fn package_exists(package_json: &Value, package_name: &str) -> bool {
         || !package_json["devDependencies"][package_name].is_null()
 }
 
+/// Yarn Plug'n'Play has no `node_modules`, so only Yarn can find the installed packages.
+fn is_yarn_pnp(worktree: &Worktree) -> bool {
+    // Older Yarn versions write `.pnp.js`.
+    [".pnp.cjs", ".pnp.js"].iter().any(|file| worktree.read_text_file(file).is_ok())
+        && !worktree
+            .read_text_file("package.json")
+            .is_ok_and(|package_json| declares_other_package_manager(&package_json))
+}
+
+/// Returns whether the project requires a package manager other than Yarn. Switching to one leaves
+/// the `.pnp` file in place, and Corepack refuses to run `yarn` there. This follows its rules.
+fn declares_other_package_manager(package_json: &str) -> bool {
+    let Ok(package_json) = from_str::<Value>(package_json) else {
+        return false;
+    };
+    if let Some(package_manager) = package_json["packageManager"].as_str() {
+        return package_manager.split('@').next() != Some("yarn");
+    }
+    // Corepack ignores arrays, and only refuses to run `yarn` if `onFail` is `error`, the default.
+    let dev_engine = &package_json["devEngines"]["packageManager"];
+    dev_engine["name"].as_str().is_some_and(|name| name != "yarn")
+        && dev_engine["onFail"].as_str().is_none_or(|on_fail| on_fail == "error")
+}
+
 /// Returns the version to install, or `None` to use the installed one.
 ///
 /// Zed can run the lookup in the user's project, where npm refuses to run if `devEngines` requires
@@ -146,7 +205,31 @@ fn version_to_install(current: Option<&str>, latest: Result<String>) -> Option<S
 
 #[cfg(test)]
 mod tests {
-    use super::version_to_install;
+    use super::{declares_other_package_manager, version_to_install};
+
+    #[test]
+    fn only_another_package_manager_disables_yarn_pnp() {
+        for package_json in [
+            r#"{"packageManager":"npm@11.0.0"}"#,
+            r#"{"packageManager":"pnpm@10.0.0","devEngines":{"packageManager":{"name":"yarn"}}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","version":"11"}}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","onFail":"error"}}}"#,
+        ] {
+            assert!(declares_other_package_manager(package_json), "{package_json}");
+        }
+        for package_json in [
+            "{}",
+            r#"{"packageManager":"yarn@4.9.2+sha512.abc"}"#,
+            r#"{"packageManager":"yarn@4.9.2","devEngines":{"packageManager":{"name":"npm"}}}"#,
+            r#"{"devEngines":{"runtime":{"name":"node"}}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"yarn"}}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","onFail":"warn"}}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","onFail":"ignore"}}}"#,
+            r#"{"devEngines":{"packageManager":[{"name":"npm"}]}}"#,
+        ] {
+            assert!(!declares_other_package_manager(package_json), "{package_json}");
+        }
+    }
 
     #[test]
     fn installs_latest_version_only_if_outdated() {

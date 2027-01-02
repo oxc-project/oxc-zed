@@ -31,6 +31,16 @@ Configuration is managed in your `.zed/settings.json` file. Examples are availab
 
 See https://github.com/oxc-project/oxc/tree/main/crates/oxc_language_server for the options that are supported by the language server.
 
+### Yarn Plug'n'Play
+
+If the worktree root has a `.pnp.cjs` or `.pnp.js` file and its `package.json` lists `oxlint` or `oxfmt` in `dependencies` or `devDependencies`, the extension starts that tool with `yarn exec <tool> --lsp`. With `vite-plus`, it runs `yarn exec vp lint --lsp` and `yarn exec vp fmt --lsp`. This requires Yarn 3 or later, with `yarn` on your `PATH`.
+
+Zed hides files that match `file_scan_exclusions` from extensions, so don't exclude the `.pnp` file.
+
+The file is ignored if `package.json` requires another package manager, in `packageManager` or, without that field, in `devEngines.packageManager` (a single object whose `onFail` is unset or `error`). If the project no longer uses Yarn Plug'n'Play and doesn't declare this, delete the leftover file.
+
+To use another command, set both `binary.path` and `binary.arguments` for the language server; they take precedence.
+
 # [Sponsored By](https://oxc.rs/sponsor)
 
 <p align="center">
