@@ -2,11 +2,14 @@ use log::{debug, warn};
 use std::env;
 use std::path::{Path, PathBuf};
 use zed_extension_api::serde_json::{Value, from_str};
+use zed_extension_api::settings::LspSettings;
 use zed_extension_api::{
     Command, LanguageServerId, LanguageServerInstallationStatus, Result, Worktree,
     npm_install_package, npm_package_installed_version, npm_package_latest_version,
     set_language_server_installation_status,
 };
+
+use crate::settings::{package_root, vite_plus_dir_args};
 
 pub const OXLINT_SERVER_ID: &str = "oxlint";
 pub const OXFMT_SERVER_ID: &str = "oxfmt";
@@ -14,15 +17,18 @@ pub const OXFMT_SERVER_ID: &str = "oxfmt";
 pub trait ZedLspSupport: Send + Sync {
     /// Returns the exe path in the worktree, and whether it is `vp` of Vite+.
     fn get_workspace_exe_path(&self, worktree: &Worktree) -> Result<Option<(PathBuf, bool)>> {
+        let package_name = self.get_package_name();
+        let package_root = self.get_package_root(worktree)?.unwrap_or_default();
         // Reading files from node_modules doesn't seem to be possible now,
         // https://github.com/zed-industries/zed/issues/10760.
         // Instead we try to read the `package.json`, see if the package is installed
-        let package_json = worktree.read_text_file("package.json").unwrap_or(String::from(r#"{}"#));
+        let package_json = worktree
+            .read_text_file(&package_root.join("package.json").to_string_lossy())
+            .unwrap_or(String::from(r#"{}"#));
 
         let package_json: Option<Value> = from_str(package_json.as_str()).ok();
-        let package_name = self.get_package_name();
         let workspace_root_path = worktree.root_path();
-        let workspace_root = Path::new(workspace_root_path.as_str());
+        let install_root = Path::new(workspace_root_path.as_str()).join(package_root);
 
         // Prefer `vite-plus`, which runs the tool through `vp` to read `vite.config.*`.
         for (package_dir, exe_name) in
@@ -33,12 +39,18 @@ pub trait ZedLspSupport: Send + Sync {
                 .is_some_and(|package_json| package_exists(package_json, package_dir))
             {
                 return self
-                    .get_exe_path_from(workspace_root, package_dir, exe_name)
+                    .get_exe_path_from(&install_root, package_dir, exe_name)
                     .map(|path| Some((path, package_dir == "vite-plus")));
             }
         }
 
         Ok(None)
+    }
+
+    /// Returns the configured `packageRoot`, relative to the worktree.
+    fn get_package_root(&self, worktree: &Worktree) -> Result<Option<PathBuf>> {
+        // The package is named like its language server.
+        package_root(&LspSettings::for_worktree(self.get_package_name().as_str(), worktree)?)
     }
 
     fn exe_exists(&self, worktree: &Worktree) -> Result<bool> {
@@ -56,6 +68,10 @@ pub trait ZedLspSupport: Send + Sync {
             debug!("Found exe installation in worktree at path {path:?}");
             let mut args = vec![path.to_string_lossy().to_string()];
             if vite_plus {
+                args.extend(vite_plus_dir_args(
+                    Path::new(worktree.root_path().as_str()),
+                    self.get_package_root(worktree)?.as_deref(),
+                ));
                 args.push(self.get_vite_plus_subcommand().to_string());
             }
             args.push("--lsp".to_string());

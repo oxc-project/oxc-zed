@@ -1,4 +1,5 @@
 use crate::lsp::ZedLspSupport;
+use crate::settings::{package_root, tsgolint_path_args};
 use log::debug;
 use std::path::{Path, PathBuf};
 use zed_extension_api::serde_json::Value;
@@ -31,6 +32,9 @@ impl ZedLspSupport for ZedOxlintLsp {
         debug!("Oxlint language_server_command LspSettings: {settings:?}");
 
         let mut args = self.get_server_args(worktree)?;
+        if let Some(package_root) = package_root(&settings)? {
+            args.splice(0..0, tsgolint_path_args(&worktree.root_path(), &package_root));
+        }
         let mut command = node_binary_path()?;
         let mut env = EnvVars::default();
         if let Some(binary) = settings.binary {
