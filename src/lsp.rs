@@ -1,4 +1,4 @@
-use log::debug;
+use log::{debug, warn};
 use std::env;
 use std::path::{Path, PathBuf};
 use zed_extension_api::serde_json::{Value, from_str};
@@ -140,18 +140,16 @@ pub trait ZedLspSupport: Send + Sync {
 
         let package_name = self.get_package_name();
         let current_version = npm_package_installed_version(package_name.as_str())?;
-        let latest_version = npm_package_latest_version(package_name.as_str())?;
+        let latest_version = npm_package_latest_version(package_name.as_str());
         debug!(
             "Package {package_name:?} versions - Current: {current_version:?}, Latest: {latest_version:?}",
         );
-        if current_version.is_some_and(|version| version == latest_version) {
-            // Do nothing.
-        } else {
+        if let Some(version) = version_to_install(current_version.as_deref(), latest_version) {
             set_language_server_installation_status(
                 language_server_id,
                 &LanguageServerInstallationStatus::Downloading,
             );
-            npm_install_package(package_name.as_str(), &latest_version)?;
+            npm_install_package(package_name.as_str(), &version)?;
             set_language_server_installation_status(
                 language_server_id,
                 &LanguageServerInstallationStatus::None,
@@ -171,4 +169,43 @@ fn package_exists(package_json: &Value, package_name: &str) -> bool {
 fn is_yarn_pnp(worktree: &Worktree) -> bool {
     // Older Yarn versions write `.pnp.js`.
     [".pnp.cjs", ".pnp.js"].iter().any(|file| worktree.read_text_file(file).is_ok())
+}
+
+/// Returns the version to install, or `None` to use the installed one.
+///
+/// Zed can run the lookup in the user's project, where npm refuses to run if `devEngines` requires
+/// another package manager. Installs run in the extension's directory, so `latest` works there.
+fn version_to_install(current: Option<&str>, latest: Result<String>) -> Option<String> {
+    match latest {
+        Ok(latest) => (current != Some(latest.as_str())).then_some(latest),
+        Err(err) => {
+            warn!("Failed to look up the latest version, installed version: {current:?}: {err}");
+            current.is_none().then(|| "latest".to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_to_install;
+
+    #[test]
+    fn installs_latest_version_only_if_outdated() {
+        assert_eq!(version_to_install(None, Ok("1.1.0".into())).as_deref(), Some("1.1.0"));
+        assert_eq!(version_to_install(Some("1.0.0"), Ok("1.1.0".into())).as_deref(), Some("1.1.0"));
+        assert_eq!(version_to_install(Some("1.1.0"), Ok("1.1.0".into())), None);
+    }
+
+    #[test]
+    fn failed_lookup_uses_installed_version() {
+        assert_eq!(version_to_install(Some("1.0.0"), Err("EBADDEVENGINES".into())), None);
+    }
+
+    #[test]
+    fn failed_lookup_without_installed_version_installs_latest_tag() {
+        assert_eq!(
+            version_to_install(None, Err("EBADDEVENGINES".into())).as_deref(),
+            Some("latest")
+        );
+    }
 }
