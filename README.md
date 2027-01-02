@@ -61,15 +61,16 @@ are in a subfolder, set `packageRoot` to that subfolder, relative to the root, f
 ```
 
 The extension then runs the `oxlint`, `oxfmt` or `vite-plus` that `web/package.json` lists. If it lists none of them, the
-extension uses its own copy. If `web/package.json` lists the type-aware linter (`tsrs` or
-`oxlint-tsgolint`), oxlint uses it from `web/node_modules/.bin`. Otherwise oxlint searches from the root, as usual.
+extension uses its own copy. If the type-aware linter (`tsrs` or
+`oxlint-tsgolint`) is in `web/node_modules`, oxlint uses it. Otherwise oxlint searches from the root, as usual. If you set
+`binary.path`, `packageRoot` has no effect.
 
 With Vite+, this needs `vite-plus` 0.2.9 or later. If your options are in `web/vite.config.ts`, set `configPath` (oxlint)
 and `fmt.configPath` (oxfmt) to that file.
 
 To set only the location of the type-aware linter, use `OXLINT_TSGOLINT_PATH` instead. It takes priority over
-`packageRoot`, and is a file or folder, absolute or relative to the root. On Windows, oxlint before 1.92.0 needs the file,
-such as `web/node_modules/.bin/tsgolint.cmd`:
+`packageRoot`, and is a file or folder, absolute or relative to the root. On Windows, oxlint before 1.92.0 doesn't
+find the linter in a folder, so set this to the file, such as `web/node_modules/.bin/tsgolint.cmd`:
 
 ```jsonc
 {

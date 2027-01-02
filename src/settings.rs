@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 use zed_extension_api::Result;
-use zed_extension_api::serde_json::Value;
+use zed_extension_api::serde_json::{Value, json};
 use zed_extension_api::settings::LspSettings;
 
 /// Returns the folder that holds the project's `package.json` and `node_modules`, relative to the
@@ -34,9 +34,37 @@ pub fn vite_plus_dir_args(worktree_root: &Path, package_root: Option<&Path>) -> 
     })
 }
 
+/// Returns the Node.js arguments that set `OXLINT_TSGOLINT_PATH` before oxlint starts.
+///
+/// The extension can't do this itself: it can't see which files are in `node_modules`, and Zed
+/// overrides the environment it returns with `binary.env` from the settings.
+pub fn tsgolint_path_args(worktree_root: &str, package_root: &Path) -> [String; 2] {
+    let script = format!(
+        "const worktreeRoot = {}, packageRoot = {};\n{}",
+        json!(worktree_root),
+        json!(package_root.to_string_lossy()),
+        include_str!("tsgolint_path.js"),
+    );
+    [
+        "--import".to_string(),
+        format!("data:text/javascript;charset=utf-8,{}", percent_encode(&script)),
+    ]
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes().fold(String::new(), |mut encoded, byte| {
+        if byte.is_ascii_alphanumeric() {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+        encoded
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{package_root, vite_plus_dir_args};
+    use super::{package_root, percent_encode, tsgolint_path_args, vite_plus_dir_args};
     use std::path::{Path, PathBuf};
     use zed_extension_api::serde_json::{Value, json};
     use zed_extension_api::settings::LspSettings;
@@ -71,6 +99,22 @@ mod tests {
         let root = Path::new("/repo");
         assert!(vite_plus_dir_args(root, None).is_empty());
         assert_eq!(vite_plus_dir_args(root, Some(Path::new("web"))), ["-C", "/repo/web"]);
+    }
+
+    #[test]
+    fn tsgolint_path_script_is_a_data_url() {
+        let [flag, url] = tsgolint_path_args(r"C:\my repo", Path::new("web"));
+        assert_eq!(flag, "--import");
+        let script = url.strip_prefix("data:text/javascript;charset=utf-8,").unwrap();
+        assert!(script.starts_with(&percent_encode(
+            r#"const worktreeRoot = "C:\\my repo", packageRoot = "web";"#
+        )));
+        assert!(script.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'%'));
+    }
+
+    #[test]
+    fn percent_encodes_utf8() {
+        assert_eq!(percent_encode("a é\n"), "a%20%C3%A9%0A");
     }
 
     #[test]
