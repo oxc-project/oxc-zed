@@ -1,12 +1,13 @@
 [package]
 name = "oxc-zed"
-version = "0.4.4"
+version = "0.4.9"
 edition = "2024"
 license = "MIT"
 description = "Oxc Zed Extension"
 homepage = "https://github.com/oxc-project/oxc-zed"
 repository = "https://github.com/oxc-project/oxc-zed"
 publish = true
+include = ["src/**/*", "LICENSE", "README.md", "CHANGELOG.md"]
 
 [lib]
 crate-type = ["cdylib"]
@@ -16,3 +17,9 @@ path = "src/oxc.rs"
 simple_logger = "5.1.0"
 log = "0.4.29"
 zed_extension_api = "0.7.0"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

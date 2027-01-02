@@ -1,8 +1,8 @@
 {
   "name": "both",
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "pnpm@11.24.0",
   "devDependencies": {
-    "oxfmt": "^0.41.0",
+    "oxfmt": "^0.85.0",
     "oxlint": "^1.51.0"
   }
 }

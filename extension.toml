@@ -4,7 +4,7 @@ id = "oxc"
 name = "Oxc"
 repository = "https://github.com/oxc-project/oxc-zed"
 schema_version = 1
-version = "0.4.4"
+version = "0.4.9"
 
 [language_servers.oxlint]
 code_actions_kind = ["quickfix", "source.fixAll.oxc"]
@@ -41,9 +41,12 @@ languages = [
     "JSON5",
     "JSONC",
     "HTML",
+    "Angular",
     "CSS",
     "SCSS",
-    "Less",
+    "Svelte",
+    "Astro",
+    "LESS",
     "GraphQL",
     "Handlebars",
     "Markdown",
@@ -54,6 +57,8 @@ languages = [
 name = "Oxfmt Language Server"
 
 [language_servers.oxfmt.language_ids]
+"Angular" = "angular"
+"Astro" = "astro"
 "CSS" = "css"
 "GraphQL" = "graphql"
 "HTML" = "html"
@@ -63,10 +68,11 @@ name = "Oxfmt Language Server"
 "JSONC" = "jsonc"
 "JSX" = "javascriptreact"
 "JavaScript" = "javascript"
-"Less" = "less"
+"LESS" = "less"
 "MDX" = "mdx"
 "Markdown" = "markdown"
 "SCSS" = "scss"
+"Svelte" = "svelte"
 "TOML" = "toml"
 "TSX" = "typescriptreact"
 "TypeScript" = "typescript"

@@ -18,6 +18,10 @@ impl ZedLspSupport for ZedOxlintLsp {
         "oxlint".to_string()
     }
 
+    fn get_vite_plus_subcommand(&self) -> &'static str {
+        "lint"
+    }
+
     fn language_server_command(
         &self,
         language_server_id: &LanguageServerId,
@@ -26,28 +30,11 @@ impl ZedLspSupport for ZedOxlintLsp {
         let settings = LspSettings::for_worktree(language_server_id.as_ref(), worktree)?;
         debug!("Oxlint language_server_command LspSettings: {settings:?}");
 
-        let (default_command, mut base_args) = self.get_default_command_and_args(worktree)?;
-        base_args.push("--lsp".to_string());
-        let mut command = default_command;
-        let mut args = base_args;
-        let mut env = EnvVars::default();
-        if let Some(binary) = settings.binary {
-            if (binary.path.is_some() && binary.arguments.is_none())
-                || (binary.path.is_none() && binary.arguments.is_some())
-            {
-                return Err(
-                    "When supplying binary.arguments, binary.path must be supplied (or vice-versa).".to_string(),
-                );
-            }
-
-            if let Some(arguments) = binary.arguments {
-                args = arguments;
-            }
-            if let Some(path) = binary.path {
-                command = path;
-            }
-            env = normalize_env(binary.env, worktree)?;
-        }
+        let (path, arguments, env) = settings
+            .binary
+            .map_or((None, None, None), |binary| (binary.path, binary.arguments, binary.env));
+        let (command, args) = self.get_server_command(worktree, path, arguments)?;
+        let env = normalize_env(env, worktree)?;
 
         Ok(Command { command, args, env })
     }
@@ -71,10 +58,7 @@ impl ZedLspSupport for ZedOxlintLsp {
         let settings = LspSettings::for_worktree(language_server_id.as_ref(), worktree)?;
         debug!("Oxfmt language_server_workspace_configuration LspSettings: {settings:?}");
 
-        Ok(settings
-            .initialization_options
-            .as_ref()
-            .and_then(|v| v.get("settings").cloned()))
+        Ok(settings.initialization_options.as_ref().and_then(|v| v.get("settings").cloned()))
     }
 }
 

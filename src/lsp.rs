@@ -12,72 +12,104 @@ pub const OXLINT_SERVER_ID: &str = "oxlint";
 pub const OXFMT_SERVER_ID: &str = "oxfmt";
 
 pub trait ZedLspSupport: Send + Sync {
-    fn exe_exists(&self, worktree: &Worktree) -> Result<bool> {
+    /// Returns the exe path in the worktree, and whether it is `vp` of Vite+.
+    fn get_workspace_exe_path(&self, worktree: &Worktree) -> Result<Option<(PathBuf, bool)>> {
         // Reading files from node_modules doesn't seem to be possible now,
         // https://github.com/zed-industries/zed/issues/10760.
         // Instead we try to read the `package.json`, see if the package is installed
-        let package_json = worktree
-            .read_text_file("package.json")
-            .unwrap_or(String::from(r#"{}"#));
+        let package_json = worktree.read_text_file("package.json").unwrap_or(String::from(r#"{}"#));
 
         let package_json: Option<Value> = from_str(package_json.as_str()).ok();
-
         let package_name = self.get_package_name();
-        Ok(package_json.is_some_and(|f| {
-            !f["dependencies"][&package_name].is_null()
-                || !f["devDependencies"][&package_name].is_null()
-        }))
+        let workspace_root_path = worktree.root_path();
+        let workspace_root = Path::new(workspace_root_path.as_str());
+
+        // Prefer `vite-plus`, which runs the tool through `vp` to read `vite.config.*`.
+        for (package_dir, exe_name) in
+            [("vite-plus", "vp"), (package_name.as_str(), package_name.as_str())]
+        {
+            if package_json
+                .as_ref()
+                .is_some_and(|package_json| package_exists(package_json, package_dir))
+            {
+                return self
+                    .get_exe_path_from(workspace_root, package_dir, exe_name)
+                    .map(|path| Some((path, package_dir == "vite-plus")));
+            }
+        }
+
+        Ok(None)
     }
 
-    fn get_exe_path_from(&self, from: &Path) -> Result<PathBuf> {
-        let package_name = self.get_package_name();
+    fn exe_exists(&self, worktree: &Worktree) -> Result<bool> {
+        Ok(self.get_workspace_exe_path(worktree)?.is_some())
+    }
 
+    fn get_exe_path_from(&self, from: &Path, package_dir: &str, exe_name: &str) -> Result<PathBuf> {
         // Doesn't use `node_modules/.bin` due to PNPM storing bash scripts there
         // instead of Node.js scripts.
-        Ok(from
-            .join("node_modules")
-            .join(&package_name)
-            .join("bin")
-            .join(&package_name))
+        Ok(from.join("node_modules").join(package_dir).join("bin").join(exe_name))
     }
 
-    fn get_resolved_exe_path(&self, worktree: &Worktree) -> Result<PathBuf> {
-        if self.exe_exists(worktree)? {
-            let path = self.get_exe_path_from(Path::new(worktree.root_path().as_str()));
-            debug!("Found exe installation in worktree at path {path:?}");
-            return path;
-        }
-
-        let path =
-            self.get_exe_path_from(env::current_dir().map_err(|err| err.to_string())?.as_path());
-        debug!("Using exe installation from extension at path {path:?}");
-        path
-    }
-
-    fn is_yarn_pnp(&self, worktree: &Worktree) -> bool {
-        // .pnp.cjs is the canonical Yarn Berry PnP indicator
-        // .pnp.js covers older Yarn Berry projects
-        worktree.read_text_file(".pnp.cjs").is_ok()
-            || worktree.read_text_file(".pnp.js").is_ok()
-    }
-
-    fn get_default_command_and_args(
+    /// Returns the command and its arguments. `binary.path` and `binary.arguments` from the settings
+    /// win over the detected ones.
+    fn get_server_command(
         &self,
         worktree: &Worktree,
+        binary_path: Option<String>,
+        binary_arguments: Option<Vec<String>>,
     ) -> Result<(String, Vec<String>)> {
-        if self.exe_exists(worktree)? && self.is_yarn_pnp(worktree) {
-            debug!("Detected Yarn PnP — using yarn exec");
-            return Ok(("yarn".to_string(), vec!["exec".to_string(), self.get_package_name()]));
+        match (binary_path, binary_arguments) {
+            (Some(path), Some(arguments)) => Ok((path, arguments)),
+            (None, None) => self.get_default_server_command(worktree),
+            _ => Err(
+                "When supplying binary.arguments, binary.path must be supplied (or vice-versa)."
+                    .to_string(),
+            ),
         }
-        // Standard node_modules approach (npm / pnpm / yarn --linker=node-modules)
-        let exe_path = self.get_resolved_exe_path(worktree)?;
-        Ok((
-            node_binary_path()?,
-            vec![exe_path.to_string_lossy().to_string()],
-        ))
+    }
+
+    fn get_default_server_command(&self, worktree: &Worktree) -> Result<(String, Vec<String>)> {
+        if let Some((path, vite_plus)) = self.get_workspace_exe_path(worktree)? {
+            if is_yarn_pnp(worktree) {
+                debug!("Found Yarn PnP in worktree, using `yarn exec`");
+                // Zed resolves a bare command name against the extension's directory, not `PATH`.
+                let yarn = worktree.which("yarn").ok_or(
+                    "This project uses Yarn Plug'n'Play, but `yarn` was not found in PATH.",
+                )?;
+                let mut args = vec!["exec".to_string()];
+                if vite_plus {
+                    args.push("vp".to_string());
+                    args.push(self.get_vite_plus_subcommand().to_string());
+                } else {
+                    args.push(self.get_package_name());
+                }
+                args.push("--lsp".to_string());
+                return Ok((yarn, args));
+            }
+
+            debug!("Found exe installation in worktree at path {path:?}");
+            let mut args = vec![path.to_string_lossy().to_string()];
+            if vite_plus {
+                args.push(self.get_vite_plus_subcommand().to_string());
+            }
+            args.push("--lsp".to_string());
+            return Ok((node_binary_path()?, args));
+        }
+
+        let package_name = self.get_package_name();
+        let path = self.get_exe_path_from(
+            env::current_dir().map_err(|err| err.to_string())?.as_path(),
+            package_name.as_str(),
+            package_name.as_str(),
+        )?;
+        debug!("Using exe installation from extension at path {path:?}");
+        Ok((node_binary_path()?, vec![path.to_string_lossy().to_string(), "--lsp".to_string()]))
     }
 
     fn get_package_name(&self) -> String;
+
+    fn get_vite_plus_subcommand(&self) -> &'static str;
 
     fn language_server_command(
         &self,
@@ -128,4 +160,15 @@ pub trait ZedLspSupport: Send + Sync {
 
         Ok(())
     }
+}
+
+fn package_exists(package_json: &Value, package_name: &str) -> bool {
+    !package_json["dependencies"][package_name].is_null()
+        || !package_json["devDependencies"][package_name].is_null()
+}
+
+/// Yarn Plug'n'Play has no `node_modules`, so only Yarn can find the installed packages.
+fn is_yarn_pnp(worktree: &Worktree) -> bool {
+    // Older Yarn versions write `.pnp.js`.
+    [".pnp.cjs", ".pnp.js"].iter().any(|file| worktree.read_text_file(file).is_ok())
 }

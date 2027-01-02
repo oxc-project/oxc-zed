@@ -31,10 +31,16 @@ Configuration is managed in your `.zed/settings.json` file. Examples are availab
 
 See https://github.com/oxc-project/oxc/tree/main/crates/oxc_language_server for the options that are supported by the language server.
 
-## ❤ Who's [Sponsoring Oxc](https://github.com/sponsors/Boshen)?
+### Yarn Plug'n'Play
+
+If the worktree root has a `.pnp.cjs` or `.pnp.js` file and its `package.json` lists `oxlint` or `oxfmt`, the extension starts that tool with `yarn exec <tool> --lsp`. With `vite-plus`, it runs `yarn exec vp lint --lsp` and `yarn exec vp fmt --lsp`. This requires Yarn 3 or later, with `yarn` on your `PATH`.
+
+To use another command, set both `binary.path` and `binary.arguments` for the language server; they take precedence.
+
+# [Sponsored By](https://oxc.rs/sponsor)
 
 <p align="center">
-  <a href="https://github.com/sponsors/Boshen">
-    <img src="https://raw.githubusercontent.com/Boshen/sponsors/main/sponsors.svg" alt="My sponsors" />
+  <a href="https://oxc.rs/sponsor">
+    <img src="https://raw.githubusercontent.com/oxc-project/sponsors/main/sponsors.svg" alt="Our sponsors" />
   </a>
 </p>
