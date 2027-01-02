@@ -45,7 +45,7 @@ are in a subfolder, set `packageRoot` to that subfolder, relative to the root, f
           "packageRoot": "web",
           // Other paths stay relative to the root.
           "configPath": "web/oxlint.config.ts",
-          "tsconfigPath": "web/tsconfig.json",
+          "tsConfigPath": "web/tsconfig.json",
         },
       },
     },
@@ -61,8 +61,8 @@ are in a subfolder, set `packageRoot` to that subfolder, relative to the root, f
 ```
 
 The extension then runs the `oxlint`, `oxfmt` or `vite-plus` that `web/package.json` lists. If it lists none of them, the
-extension uses its own copy. Oxlint looks for the type-aware linter (`tsrs` or `oxlint-tsgolint`) in
-`web/node_modules/.bin`.
+extension uses its own copy. If `web/package.json` lists the type-aware linter (`tsrs` or
+`oxlint-tsgolint`), oxlint uses it from `web/node_modules/.bin`. Otherwise oxlint searches from the root, as usual.
 
 With Vite+, this needs `vite-plus` 0.2.9 or later. If your options are in `web/vite.config.ts`, set `configPath` (oxlint)
 and `fmt.configPath` (oxfmt) to that file.

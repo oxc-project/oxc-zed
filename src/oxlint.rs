@@ -1,4 +1,4 @@
-use crate::lsp::ZedLspSupport;
+use crate::lsp::{ZedLspSupport, package_exists, read_package_json};
 use crate::settings::package_root;
 use log::debug;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,10 @@ impl ZedLspSupport for ZedOxlintLsp {
 
         let mut args = self.get_server_args(worktree)?;
         let mut command = node_binary_path()?;
-        let package_root = package_root(&settings)?;
+        // Oxlint doesn't search elsewhere if the variable is set, so only use a folder that has one.
+        let tsgolint_root = package_root(&settings)?.filter(|root| {
+            read_package_json(worktree, root).is_some_and(|json| has_type_aware_linter(&json))
+        });
         let mut env_map = None;
         if let Some(binary) = settings.binary {
             if (binary.path.is_some() && binary.arguments.is_none())
@@ -54,8 +57,11 @@ impl ZedLspSupport for ZedOxlintLsp {
             }
             env_map = binary.env;
         }
-        let env =
-            resolve_env(env_map, Path::new(worktree.root_path().as_str()), package_root.as_deref());
+        let env = resolve_env(
+            env_map,
+            Path::new(worktree.root_path().as_str()),
+            tsgolint_root.as_deref(),
+        );
 
         Ok(Command { command, args, env })
     }
@@ -83,21 +89,25 @@ impl ZedLspSupport for ZedOxlintLsp {
     }
 }
 
-/// Resolves `OXLINT_TSGOLINT_PATH` relative to the worktree. If it isn't set, `package_root` decides
-/// where oxlint looks for the type-aware linter, because oxlint only searches the worktree root and
-/// its ancestors.
+fn has_type_aware_linter(package_json: &Value) -> bool {
+    ["tsrs", "oxlint-tsgolint"].iter().any(|name| package_exists(package_json, name))
+}
+
+/// Resolves `OXLINT_TSGOLINT_PATH` relative to the worktree. If it isn't set, it is set to the
+/// `node_modules/.bin` in `tsgolint_root`, because oxlint only searches the worktree root and its
+/// ancestors.
 #[expect(clippy::disallowed_types, reason = "HashMap comes from Zed API")]
 fn resolve_env(
     env_map: Option<std::collections::HashMap<String, String>>,
     worktree_root: &Path,
-    package_root: Option<&Path>,
+    tsgolint_root: Option<&Path>,
 ) -> EnvVars {
     let mut env = env_map.unwrap_or_default();
     let tsgolint_path = env
         .get(TSGOLINT_PATH_ENV)
         .map(PathBuf::from)
         // Oxlint picks `tsrs-lint` or `tsgolint` from a folder.
-        .or_else(|| package_root.map(|root| root.join("node_modules").join(".bin")));
+        .or_else(|| tsgolint_root.map(|root| root.join("node_modules").join(".bin")));
     if let Some(path) = tsgolint_path {
         // `join` keeps absolute paths as they are.
         let path = worktree_root.join(path).to_string_lossy().to_string();
@@ -109,12 +119,13 @@ fn resolve_env(
 
 #[cfg(test)]
 mod tests {
-    use super::{TSGOLINT_PATH_ENV, resolve_env};
+    use super::{TSGOLINT_PATH_ENV, has_type_aware_linter, resolve_env};
     use std::path::Path;
+    use zed_extension_api::serde_json::json;
 
-    fn tsgolint_path(env: Option<&str>, package_root: Option<&str>) -> Option<String> {
+    fn tsgolint_path(env: Option<&str>, tsgolint_root: Option<&str>) -> Option<String> {
         let env = env.map(|path| [(TSGOLINT_PATH_ENV.to_string(), path.to_string())].into());
-        resolve_env(env, Path::new("/repo"), package_root.map(Path::new))
+        resolve_env(env, Path::new("/repo"), tsgolint_root.map(Path::new))
             .into_iter()
             .find_map(|(name, value)| (name == TSGOLINT_PATH_ENV).then_some(value))
     }
@@ -125,11 +136,18 @@ mod tests {
     }
 
     #[test]
-    fn package_root_sets_tsgolint_path() {
+    fn tsgolint_root_sets_tsgolint_path() {
         assert_eq!(
             tsgolint_path(None, Some("web")).as_deref(),
             Some("/repo/web/node_modules/.bin")
         );
+    }
+
+    #[test]
+    fn detects_type_aware_linter() {
+        assert!(has_type_aware_linter(&json!({ "devDependencies": { "tsrs": "^7.1.0" } })));
+        assert!(has_type_aware_linter(&json!({ "dependencies": { "oxlint-tsgolint": "^7.0.0" } })));
+        assert!(!has_type_aware_linter(&json!({ "devDependencies": { "oxlint": "^1.95.0" } })));
     }
 
     #[test]

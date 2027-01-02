@@ -17,16 +17,9 @@ pub const OXFMT_SERVER_ID: &str = "oxfmt";
 pub trait ZedLspSupport: Send + Sync {
     /// Returns the exe path in the worktree, and whether it is `vp` of Vite+.
     fn get_workspace_exe_path(&self, worktree: &Worktree) -> Result<Option<(PathBuf, bool)>> {
-        // Reading files from node_modules doesn't seem to be possible now,
-        // https://github.com/zed-industries/zed/issues/10760.
-        // Instead we try to read the `package.json`, see if the package is installed
         let package_name = self.get_package_name();
         let package_root = self.get_package_root(worktree)?.unwrap_or_default();
-        let package_json = worktree
-            .read_text_file(&package_root.join("package.json").to_string_lossy())
-            .unwrap_or(String::from(r#"{}"#));
-
-        let package_json: Option<Value> = from_str(package_json.as_str()).ok();
+        let package_json = read_package_json(worktree, &package_root);
         let workspace_root_path = worktree.root_path();
         let install_root = Path::new(workspace_root_path.as_str()).join(package_root);
 
@@ -143,7 +136,16 @@ pub trait ZedLspSupport: Send + Sync {
     }
 }
 
-fn package_exists(package_json: &Value, package_name: &str) -> bool {
+/// Returns the `package.json` in `package_root`, which is relative to the worktree.
+pub fn read_package_json(worktree: &Worktree, package_root: &Path) -> Option<Value> {
+    // Reading files from node_modules doesn't seem to be possible now,
+    // https://github.com/zed-industries/zed/issues/10760.
+    // Instead we try to read the `package.json`, see if the package is installed
+    let path = package_root.join("package.json");
+    from_str(&worktree.read_text_file(&path.to_string_lossy()).ok()?).ok()
+}
+
+pub fn package_exists(package_json: &Value, package_name: &str) -> bool {
     !package_json["dependencies"][package_name].is_null()
         || !package_json["devDependencies"][package_name].is_null()
 }
