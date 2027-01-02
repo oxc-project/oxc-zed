@@ -169,6 +169,19 @@ fn package_exists(package_json: &Value, package_name: &str) -> bool {
 fn is_yarn_pnp(worktree: &Worktree) -> bool {
     // Older Yarn versions write `.pnp.js`.
     [".pnp.cjs", ".pnp.js"].iter().any(|file| worktree.read_text_file(file).is_ok())
+        && !worktree
+            .read_text_file("package.json")
+            .is_ok_and(|package_json| declares_other_package_manager(&package_json))
+}
+
+/// Returns whether `packageManager` names something other than Yarn. Other package managers leave
+/// the `.pnp` file in place when a project switches to them, and `yarn` refuses to run there.
+fn declares_other_package_manager(package_json: &str) -> bool {
+    from_str::<Value>(package_json).is_ok_and(|package_json| {
+        package_json["packageManager"]
+            .as_str()
+            .is_some_and(|package_manager| package_manager.split('@').next() != Some("yarn"))
+    })
 }
 
 /// Returns the version to install, or `None` to use the installed one.
@@ -187,7 +200,15 @@ fn version_to_install(current: Option<&str>, latest: Result<String>) -> Option<S
 
 #[cfg(test)]
 mod tests {
-    use super::version_to_install;
+    use super::{declares_other_package_manager, version_to_install};
+
+    #[test]
+    fn only_another_package_manager_disables_yarn_pnp() {
+        assert!(declares_other_package_manager(r#"{"packageManager":"npm@11.0.0"}"#));
+        assert!(declares_other_package_manager(r#"{"packageManager":"pnpm@10.0.0"}"#));
+        assert!(!declares_other_package_manager(r#"{"packageManager":"yarn@4.9.2+sha512.abc"}"#));
+        assert!(!declares_other_package_manager("{}"));
+    }
 
     #[test]
     fn installs_latest_version_only_if_outdated() {
