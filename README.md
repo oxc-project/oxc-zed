@@ -37,7 +37,7 @@ If the worktree root has a `.pnp.cjs` or `.pnp.js` file and its `package.json` l
 
 Zed hides files that match `file_scan_exclusions` from extensions, so don't exclude the `.pnp` file.
 
-The file is ignored if `package.json` names another package manager in `packageManager` or, without that field, in `devEngines.packageManager`. If the project no longer uses Yarn Plug'n'Play and neither field says so, delete the leftover file.
+The file is ignored if `package.json` requires another package manager, in `packageManager` or, without that field, in `devEngines.packageManager` (a single object whose `onFail` is unset or `error`). If the project no longer uses Yarn Plug'n'Play and doesn't declare this, delete the leftover file.
 
 To use another command, set both `binary.path` and `binary.arguments` for the language server; they take precedence.
 

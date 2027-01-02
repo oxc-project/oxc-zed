@@ -174,9 +174,8 @@ fn is_yarn_pnp(worktree: &Worktree) -> bool {
             .is_ok_and(|package_json| declares_other_package_manager(&package_json))
 }
 
-/// Returns whether `packageManager`, or else `devEngines.packageManager`, names only package managers
-/// other than Yarn. They leave the `.pnp` file in place when a project switches to them, and `yarn`
-/// refuses to run there.
+/// Returns whether the project requires a package manager other than Yarn. Switching to one leaves
+/// the `.pnp` file in place, and Corepack refuses to run `yarn` there. This follows its rules.
 fn declares_other_package_manager(package_json: &str) -> bool {
     let Ok(package_json) = from_str::<Value>(package_json) else {
         return false;
@@ -184,11 +183,10 @@ fn declares_other_package_manager(package_json: &str) -> bool {
     if let Some(package_manager) = package_json["packageManager"].as_str() {
         return package_manager.split('@').next() != Some("yarn");
     }
-    // Either one object or an array of them.
+    // Corepack ignores arrays, and only refuses to run `yarn` if `onFail` is `error`, the default.
     let dev_engine = &package_json["devEngines"]["packageManager"];
-    let dev_engines = dev_engine.as_array().map_or(std::slice::from_ref(dev_engine), Vec::as_slice);
-    let mut names = dev_engines.iter().filter_map(|engine| engine["name"].as_str()).peekable();
-    names.peek().is_some() && names.all(|name| name != "yarn")
+    dev_engine["name"].as_str().is_some_and(|name| name != "yarn")
+        && dev_engine["onFail"].as_str().is_none_or(|on_fail| on_fail == "error")
 }
 
 /// Returns the version to install, or `None` to use the installed one.
@@ -215,7 +213,7 @@ mod tests {
             r#"{"packageManager":"npm@11.0.0"}"#,
             r#"{"packageManager":"pnpm@10.0.0","devEngines":{"packageManager":{"name":"yarn"}}}"#,
             r#"{"devEngines":{"packageManager":{"name":"npm","version":"11"}}}"#,
-            r#"{"devEngines":{"packageManager":[{"name":"npm"},{"name":"pnpm"}]}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","onFail":"error"}}}"#,
         ] {
             assert!(declares_other_package_manager(package_json), "{package_json}");
         }
@@ -225,7 +223,9 @@ mod tests {
             r#"{"packageManager":"yarn@4.9.2","devEngines":{"packageManager":{"name":"npm"}}}"#,
             r#"{"devEngines":{"runtime":{"name":"node"}}}"#,
             r#"{"devEngines":{"packageManager":{"name":"yarn"}}}"#,
-            r#"{"devEngines":{"packageManager":[{"name":"npm"},{"name":"yarn"}]}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","onFail":"warn"}}}"#,
+            r#"{"devEngines":{"packageManager":{"name":"npm","onFail":"ignore"}}}"#,
+            r#"{"devEngines":{"packageManager":[{"name":"npm"}]}}"#,
         ] {
             assert!(!declares_other_package_manager(package_json), "{package_json}");
         }
