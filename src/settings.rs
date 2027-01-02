@@ -4,8 +4,13 @@ use zed_extension_api::serde_json::{Value, json};
 use zed_extension_api::settings::LspSettings;
 
 /// Returns the folder that holds the project's `package.json` and `node_modules`, relative to the
-/// worktree, from `initialization_options.settings.packageRoot`.
+/// worktree, from `initialization_options.settings.packageRoot`. It is ignored if `binary.path`
+/// replaces the command.
 pub fn package_root(settings: &LspSettings) -> Result<Option<PathBuf>> {
+    if settings.binary.as_ref().is_some_and(|binary| binary.path.is_some()) {
+        return Ok(None);
+    }
+
     let value = settings
         .initialization_options
         .as_ref()
@@ -67,7 +72,7 @@ mod tests {
     use super::{package_root, percent_encode, tsgolint_path_args, vite_plus_dir_args};
     use std::path::{Path, PathBuf};
     use zed_extension_api::serde_json::{Value, json};
-    use zed_extension_api::settings::LspSettings;
+    use zed_extension_api::settings::{CommandSettings, LspSettings};
 
     fn settings(initialization_options: Option<Value>) -> LspSettings {
         LspSettings { binary: None, initialization_options, settings: None }
@@ -91,6 +96,19 @@ mod tests {
                 package_root(&with_package_root(json!(path))),
                 Ok(Some(PathBuf::from(path)))
             );
+        }
+    }
+
+    #[test]
+    fn package_root_is_ignored_with_binary_path() {
+        for path in ["web", "../web"] {
+            let mut settings = with_package_root(json!(path));
+            settings.binary = Some(CommandSettings {
+                path: Some("/bin/oxlint".to_string()),
+                arguments: Some(vec![]),
+                env: None,
+            });
+            assert_eq!(package_root(&settings), Ok(None));
         }
     }
 
