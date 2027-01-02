@@ -17,18 +17,23 @@ pub fn package_root(settings: &LspSettings) -> Result<Option<PathBuf>> {
         .and_then(|options| options.get("settings")?.get("packageRoot"));
     let path = match value {
         None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(path)) => Path::new(path),
+        // Zed only finds files by paths with `/`, also on Windows.
+        Some(Value::String(path)) => PathBuf::from(path.replace('\\', "/")),
         Some(value) => return Err(format!("`packageRoot` must be a string, got {value}.")),
     };
 
     // Zed can only read files inside the worktree, and aborts the call for other paths.
-    if !path.components().all(|part| matches!(part, Component::CurDir | Component::Normal(_))) {
+    // The extension runs as WebAssembly, where `Path` doesn't know Windows drives.
+    let has_drive = path.to_string_lossy().chars().nth(1) == Some(':');
+    if has_drive
+        || !path.components().all(|part| matches!(part, Component::CurDir | Component::Normal(_)))
+    {
         return Err(format!(
             "`packageRoot` must be a folder inside the worktree, relative to its root, got {path:?}."
         ));
     }
 
-    Ok(Some(path.to_path_buf()))
+    Ok(Some(path))
 }
 
 /// Returns the arguments that make `vp` run in `package_root`. Zed starts it in the worktree root,
@@ -136,9 +141,16 @@ mod tests {
     }
 
     #[test]
+    fn package_root_with_backslashes() {
+        let root = package_root(&with_package_root(json!(r"apps\web"))).unwrap().unwrap();
+        assert_eq!(root.to_str(), Some("apps/web"));
+    }
+
+    #[test]
     fn invalid_package_root_is_an_error() {
-        for value in [json!("/web"), json!("../web"), json!("web/../.."), json!(1)] {
-            assert!(package_root(&with_package_root(value)).is_err());
+        for path in ["/web", "../web", "web/../..", r"..\web", r"\web", r"C:\web", "C:/web"] {
+            assert!(package_root(&with_package_root(json!(path))).is_err(), "{path}");
         }
+        assert!(package_root(&with_package_root(json!(1))).is_err());
     }
 }

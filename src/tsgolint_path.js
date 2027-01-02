@@ -1,6 +1,6 @@
 // Runs in Node.js before oxlint if `packageRoot` is set. The extension puts the values of
 // `worktreeRoot` and `packageRoot` above this line.
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 
@@ -23,7 +23,7 @@ function findLinter() {
     for (const name of names) {
       for (const extension of extensions) {
         const path = resolve(dir, "node_modules/.bin", name + extension);
-        if (existsSync(path)) return path;
+        if (existsSync(path) && statSync(path).isFile()) return path;
       }
     }
   }
