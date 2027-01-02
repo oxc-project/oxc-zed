@@ -33,7 +33,9 @@ See https://github.com/oxc-project/oxc/tree/main/crates/oxc_language_server for 
 
 ### Yarn Plug'n'Play
 
-If the worktree root has a `.pnp.cjs` or `.pnp.js` file and its `package.json` lists `oxlint` or `oxfmt`, the extension starts that tool with `yarn exec <tool> --lsp`. With `vite-plus`, it runs `yarn exec vp lint --lsp` and `yarn exec vp fmt --lsp`. This requires Yarn 3 or later, with `yarn` on your `PATH`.
+If the worktree root has a `.pnp.cjs` or `.pnp.js` file and its `package.json` lists `oxlint` or `oxfmt` in `dependencies` or `devDependencies`, the extension starts that tool with `yarn exec <tool> --lsp`. With `vite-plus`, it runs `yarn exec vp lint --lsp` and `yarn exec vp fmt --lsp`. This requires Yarn 3 or later, with `yarn` on your `PATH`.
+
+Zed hides files that match `file_scan_exclusions` from extensions, so don't exclude the `.pnp` file.
 
 To use another command, set both `binary.path` and `binary.arguments` for the language server; they take precedence.
 
