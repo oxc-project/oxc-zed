@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.10](https://github.com/oxc-project/oxc-zed/compare/v0.4.9...v0.4.10) - 2027-01-02
+
+### Fixed
+
+- start the server when the latest version lookup fails ([#296](https://github.com/oxc-project/oxc-zed/pull/296))
+
 ## [0.4.9](https://github.com/oxc-project/oxc-zed/compare/v0.4.8...v0.4.9) - 2026-10-15
 
 ### Added
